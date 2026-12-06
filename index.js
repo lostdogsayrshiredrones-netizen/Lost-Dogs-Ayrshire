@@ -955,11 +955,13 @@ exports.submitReport = onCall({ cors: true, timeoutSeconds: 30 }, async request 
   await dayRef.set({ n: dayCount + 1, updatedAt: now });
 
   // Tell whoever handles reports.
-  const title = (DANGER[danger] ? 'URGENT public report: ' : 'New public report: ') + (type === 'posts' ? 'sighting' : REPORT_TYPES[type].toLowerCase()) + (behalf ? ' (for the owner)' : '');
+  // Siren title so public reports stand out from the team's other alerts; what kind of report it is leads the body.
+  const title = DANGER[danger] ? '\u{1F6A8} URGENT Public Report \u{1F6A8}' : '\u{1F6A8} New Public Report \u{1F6A8}';
+  const kindLine = (type === 'posts' ? 'Sighting' : REPORT_TYPES[type]) + (behalf ? ' (for the owner)' : '');
   const body = type === 'posts' ? (dogName && !/^unknown$/i.test(dogName) ? dogName + ' seen in ' : 'Listed dog seen in ') + town
     : type === 'knows' ? (knows === 'mine' ? 'Someone says they own ' : 'Someone knows the owner of ') + (dogName && !/^unknown$/i.test(dogName) ? dogName : 'the ' + (dogStatus === 'loose' ? 'loose dog seen' : 'dog found') + ' in ' + town)
     : type === 'lost' ? dogName + ' lost in ' + town + (fromDog ? ' \u00b7 the owner of the loose dog in ' + (fromDog.fromDogPlace || 'our list') : '') : type === 'found' ? 'Found in ' + town : 'Seen in ' + town;
-  const alertBody = DANGER[danger] ? DANGER[danger] + ' \u00b7 ' + body : body;
+  const alertBody = kindLine + ' \u00b7 ' + (DANGER[danger] ? DANGER[danger] + ' \u00b7 ' + body : body);
   try { await sendTo(await peopleWithRole(REPORT_ROLES), title, alertBody, SITE + '#report/' + ref.id, 'report'); }
   catch (e) { console.warn('Report alert not sent:', e && e.message); }
   return { ok: true };
