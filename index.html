@@ -1574,7 +1574,7 @@ details.avail-fold[open] > summary::after { transform: rotate(-135deg); margin-t
     </button>
 
     <!-- TILE: Public Reports (coordinators and admins): reports sent in from the public reporting page -->
-    <button class="tile admin-only" data-go="reports">
+    <button class="tile coord-only" data-go="reports">
       <span class="art icon emoji" id="reports-art" aria-hidden="true">🚨</span>
       <span class="count" id="reports-count" hidden>0</span>
       <span class="tile-name">Public Reports</span>
@@ -4207,7 +4207,7 @@ function showDog(id, page) {
       tell.checked = live.notifyUpdates !== false;                  // ticked unless the admin unticked it
       tell.addEventListener('change', () => { live.notifyUpdates = tell.checked; });
       root.appendChild(h('div', { class: 'admin-box form update-form' }, ta,
-        h('label', { class: 'check' }, tell, " Notify members' phones"), msg,
+        h('label', { class: 'check' }, tell, " Notify the people on this search"), msg,
         h('button', { class: 'btn', onclick: async () => {
           const text = ta.value.trim();
           if (!text) { msg.textContent = 'Write something first.'; return; }
@@ -5052,7 +5052,7 @@ const REPORT_STATUS_FOR = { lost: 'missing', loose: 'loose', found: 'found' };
 let reportFilter = 'new';
 // Who can see Public Reports. For now only the developer, while it is being tried out.
 // To open it to coordinators and admins later, change isDev() to isCoord() here (and REPORT_ROLES in index.js).
-const canSeeReports = () => isAdmin();   // developer and admins for now
+const canSeeReports = () => isCoord();   // coordinators, admins and developer (deleting reports stays admin only)
 let reportPrefill = null;     // a report being turned into a dog on the Add a dog screen
 $$('[data-report-filter]').forEach(b => b.addEventListener('click', () => { reportFilter = b.getAttribute('data-report-filter'); render(); }));
 
@@ -5735,7 +5735,7 @@ function showReport(id) {
       box.appendChild(h('div', { class: 'admin-box form' },
         h('label', { for: 'report-dog' }, 'Which dog?'), pick,
         h('p', { class: 'hint' }, typeof r.lat === 'number' ? 'The pin goes on the dog’s map as a sighting, and a line is added to its updates.' : 'There is no pin, so a line is added to the dog’s updates.'),
-        h('label', { class: 'check' }, tell, " Notify members' phones"),
+        h('label', { class: 'check' }, tell, " Notify the people on this search"),
         h('button', { class: 'btn', type: 'button', onclick: async e => {
           const dog = live.dogs.find(d => d.id === pick.value);
           if (!dog) { msg.textContent = 'Choose the dog first.'; return; }
@@ -9569,6 +9569,7 @@ function startAlerts() {
       const where = alertWhere(dog);
       if (!knownDogs.has(d.id)) {
         if (dog.createdByUid === state.user.uid) return;                     // not for the admin who added it
+        if (!['missing', 'loose'].includes(dog.status) && !dog.askAvailability) return;   // found dogs etc. are quiet: just in the list
         const label = (STATUSES[dog.status] || { label: 'Missing' }).label;
         showAlert('New dog: ' + label, [where, dog.askAvailability ? (needsOf(dog).length ? 'Can you help? Please give your availability. Needed: ' + needsText(needsOf(dog)) : 'Can you help? Please give your availability.') : ''].filter(Boolean).join('. ') || 'Open for details.', 'dog/' + d.id);
       } else if (dog.askAvailability && !knownDogs.get(d.id) && dog.availabilityAskedByUid !== state.user.uid && !awayNow(state.holidays, state.busy)) {
@@ -9591,7 +9592,7 @@ function startAlerts() {
       if (knownReports) snap.docs.forEach(d => {
         if (knownReports.has(d.id)) return;
         const r = d.data(), t = REPORT_TYPES[r.type] || { title: 'Report' };
-        showAlert(REPORT_DANGER[r.danger] ? 'URGENT public report' : 'New public report', (REPORT_DANGER[r.danger] ? REPORT_DANGER[r.danger].label + ' \u00b7 ' : '') + t.title + (r.town ? ' \u00b7 ' + r.town : ''), 'report/' + d.id);
+        showAlert(REPORT_DANGER[r.danger] ? '\u{1F6A8} URGENT Public Report \u{1F6A8}' : '\u{1F6A8} New Public Report \u{1F6A8}', (REPORT_DANGER[r.danger] ? REPORT_DANGER[r.danger].label + ' \u00b7 ' : '') + t.title + (r.town ? ' \u00b7 ' + r.town : ''), 'report/' + d.id);
       });
       knownReports = new Set(snap.docs.map(d => d.id));
     }, () => {}));

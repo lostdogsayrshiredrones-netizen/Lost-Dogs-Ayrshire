@@ -17,7 +17,7 @@ const SITE = 'https://lostdogsayrshiredrones-netizen.github.io/Lost-Dogs-Ayrshir
 const STATUS = { missing: 'Missing', loose: 'Loose dog', found: 'Found' };
 
 // Send one notification to every phone belonging to the given people.
-async function sendTo(uids, title, body, link, type) {
+async function sendTo(uids, title, body, link, type, tag) {
   const wanted = new Set(uids);
   if (!wanted.size) return { sent: 0, failed: 0 };
   const db = admin.firestore();
@@ -32,7 +32,8 @@ async function sendTo(uids, title, body, link, type) {
       // High priority so Android delivers it straight away, even when the phone is idle (battery saving
       // holds back normal-priority alerts). Kept for a day if the phone is off or out of signal.
       headers: { Urgency: 'high', TTL: '86400' },
-      notification: { icon: SITE + 'icon-192.png', badge: SITE + 'icon-192.png', vibrate: [200, 100, 200, 100, 300] },
+      // tag: alerts about the same dog replace each other instead of piling up (on phones that support it).
+      notification: { icon: SITE + 'icon-192.png', badge: SITE + 'icon-192.png', vibrate: [200, 100, 200, 100, 300], ...(tag ? { tag, renotify: true } : {}) },
       fcmOptions: { link }
     }
   });
@@ -97,7 +98,7 @@ exports.notify = onCall(async request => {
   const where = place || (/^(unknown|unnamed.*|not known|no name|n\/a|\?+)?$/i.test(name) ? '' : name);
   const say = (...parts) => parts.filter(Boolean).join('. ');
   const everyoneElse = (await peopleWithRole(['member', 'coordinator', 'admin', 'developer'])).filter(id => id !== uid);
-  const link = SITE + '#dog/' + dogId;
+  const link = SITE + '#dog/' + dogId, dogTag = 'lda-dog-' + dogId;
   // What the admin asked for (V6): e.g. "Needed: ground search, drones".
   const NEED_WORDS = { ground: 'ground search', drone: 'drones', scan: 'scan dog' };
   const needed = ['ground', 'drone', 'scan'].filter(n => Array.isArray(dog.availNeeds) && dog.availNeeds.includes(n)).map(n => NEED_WORDS[n]);
@@ -128,7 +129,10 @@ exports.notify = onCall(async request => {
   if (type === 'dog') {
     const label = STATUS[dog.status] || 'Missing';
     if (dog.askAvailability) await recordAsk(await awayNowSet());
-    const sentToTeam = await sendTo(everyoneElse, 'New dog: ' + label, say(where, dog.askAvailability ? (neededText ? 'Can you help? Please give your availability. ' + neededText : 'Can you help? Please give your availability.') : '') || 'Open the app for details.', link, 'dog');
+    // Only dogs that need the team ring everyone: missing or loose, or any dog where availability is asked for.
+    // Found dogs and the like are quiet: they show in the app's list without a push.
+    const ring = ['missing', 'loose'].includes(dog.status) || !!dog.askAvailability;
+    const sentToTeam = !ring ? { sent: 0, failed: 0, quiet: true } : await sendTo(everyoneElse, 'New dog: ' + label, say(where, dog.askAvailability ? (neededText ? 'Can you help? Please give your availability. ' + neededText : 'Can you help? Please give your availability.') : '') || 'Open the app for details.', link, 'dog', dogTag);
     // A new missing or loose dog: alert the public who follow its area (never stops the team's alert).
     if (['missing', 'loose'].includes(dog.status)) await publicAlert(dogId, 'missing').catch(err => console.error('Public alert failed', err));
     return sentToTeam;
@@ -137,7 +141,7 @@ exports.notify = onCall(async request => {
     // Nobody is asked while they are on holiday or marked busy (My Availability), in UK time.
     const away = await awayNowSet();
     await recordAsk(away);
-    return sendTo(everyoneElse.filter(id => !away.has(id)), 'Availability needed', say(where, neededText || 'Can you help with this search?'), link, 'availability');
+    return sendTo(everyoneElse.filter(id => !away.has(id)), 'Availability needed', say(where, neededText || 'Can you help with this search?'), link, 'availability', dogTag);
   }
   // A coordinator has asked for a dog's post to be removed: tell the admins.
   if (type === 'removal') {
@@ -152,7 +156,13 @@ exports.notify = onCall(async request => {
     const update = await db.collection('dogs').doc(dogId).collection('updates').doc(updateId).get();
     if (!update.exists) throw new HttpsError('not-found', 'That update is not there.');
     const text = String(update.data().text || '').replace(/\s+/g, ' ').trim();
-    return sendTo(everyoneElse, where ? 'Update: ' + where : 'Dog update', text.length > 160 ? text.slice(0, 157) + '...' : text, link, 'update');
+    // Updates go only to the people on this search: whoever added the dog or asked for availability,
+    // and everyone who said they can help. Everyone else reads it on the dog's page.
+    const involved = new Set([dog.createdByUid, dog.availabilityAskedByUid].filter(Boolean));
+    (await db.collection('dogs').doc(dogId).collection('availability').get()).docs
+      .forEach(a => { if (a.data().status && a.data().status !== 'no') involved.add(a.id); });
+    const team = new Set(everyoneElse);
+    return sendTo([...involved].filter(id => id !== uid && team.has(id)), where ? 'Update: ' + where : 'Dog update', text.length > 160 ? text.slice(0, 157) + '...' : text, link, 'update', dogTag);
   }
   throw new HttpsError('invalid-argument', 'Unknown request.');
 });
@@ -636,7 +646,7 @@ const REPORT_TYPES = { lost: 'Lost dog', loose: 'Loose dog seen', found: 'Dog fo
 const REPORT_LIMITS = { perHour: 5, perDay: 12, allPerDay: 300, checksPerHour: 10, checksPerDay: 25 };
 // Who is alerted to new reports. For now only the developer, while it is being tried out.
 // To open it up later: ['coordinator', 'admin', 'developer'] (and canSeeReports in the app).
-const REPORT_ROLES = ['developer', 'admin'];
+const REPORT_ROLES = ['developer', 'admin', 'coordinator'];
 // Loose dog / sighting: what the reporter said about immediate danger.
 const DANGER = { 'road-fast': 'On a fast road', 'road-town': 'On a town or village road', rail: 'On or near a railway', water: 'In or near water', other: 'In danger' };
 const RELATIONSHIPS = ['Family member', 'Partner', 'Friend', 'Neighbour', 'Dog walker or sitter', 'Other'];
