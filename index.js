@@ -974,6 +974,15 @@ exports.submitReport = onCall({ cors: true, timeoutSeconds: 30 }, async request 
   const alertBody = kindLine + ' \u00b7 ' + (DANGER[danger] ? DANGER[danger] + ' \u00b7 ' + body : body);
   try { await sendTo(await peopleWithRole(REPORT_ROLES), title, alertBody, SITE + '#report/' + ref.id, 'report'); }
   catch (e) { console.warn('Report alert not sent:', e && e.message); }
+  // Members can't open reports (they hold the reporter's details), but they can raise the alarm:
+  // their alert opens a ready-made WhatsApp message for the team group. No names or phone numbers in it.
+  try {
+    const at = new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', weekday: 'short', day: 'numeric', month: 'short' });
+    const msg = (DANGER[danger] ? '\u{1F6A8} URGENT public report received \u{1F6A8}' : '\u{1F6A8} A public report has been received \u{1F6A8}') + '\n' + alertBody + '\nReceived ' + at
+      + '\nCoordinators: please check Public Reports in the app.';
+    await sendTo(await peopleWithRole(['member']), '\u{1F6A8} A public report has been received \u{1F6A8}', alertBody + '. Alert team, tap here.',
+      SITE + '#alert-team/' + encodeURIComponent(msg), 'reportalert');
+  } catch (e) { console.warn('Member report alert not sent:', e && e.message); }
   return { ok: true };
 });
 

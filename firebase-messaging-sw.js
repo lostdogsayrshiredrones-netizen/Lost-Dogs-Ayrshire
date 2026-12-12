@@ -35,3 +35,17 @@ self.addEventListener('push', event => { event.waitUntil(onAlertArrived()); });
 self.addEventListener('message', event => {                          // the app says "I've been opened"
   if (event.data && event.data.type === 'clear-badge') event.waitUntil(setBadgeCount(0));
 });
+
+// Notifications the app puts up itself while it is open (public reports): tapping one opens the report.
+// Firebase's own notifications carry FCM_MSG and are opened by Firebase, so they are left alone here.
+self.addEventListener('notificationclick', event => {
+  const d = event.notification.data || {};
+  if (d.FCM_MSG || !d.link) return;
+  event.notification.close();
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const app = wins.find(w => w.url.split('#')[0] === d.link.split('#')[0]) || wins[0];
+    if (app) { try { await app.navigate(d.link); } catch (e) {} return app.focus(); }
+    return self.clients.openWindow(d.link);
+  })());
+});

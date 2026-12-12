@@ -2645,6 +2645,12 @@ details.avail-fold[open] > summary::after { transform: rotate(-135deg); margin-t
 </section>
 
 <!-- ================= WHATSAPP COMMUNITY ================= -->
+<section class="screen" id="alert-team">
+  <button class="back" data-go="home">&larr; Home</button>
+  <h2 class="page-title">&#x1F6A8; Public report received &#x1F6A8;</h2>
+  <div id="alert-team-body"></div>
+</section>
+
 <section class="screen" id="whatsapp">
   <button class="back" data-go="members">&larr; Access &amp; Roles</button>
   <h2 class="page-title">WhatsApp Community</h2>
@@ -2958,6 +2964,7 @@ function render() {
   if (name === 'drone')     { if (!canSeeDrones()) return go('home'); activate('drone'); return showDroneRequest(arg); }
   if (name === 'activity')  { if (!isAdmin()) return go('home'); activate('activity'); return showActivity(arg); }
   if (name === 'availability') { activate('availability'); return showAvailability(); }
+  if (name === 'alert-team')   { activate('alert-team'); return showAlertTeam(route.slice(name.length + 1)); }
   if (name === 'topics')    { if (!isAdmin()) return go('home'); activate('topics'); return showTopics(); }
   if (name === 'topic-edit') { if (!isAdmin()) return go('home'); activate('topic-edit'); return showTopicEdit(arg); }
   if (name === 'facebook')  { if (!isDev()) return go('home'); activate('facebook'); return showFacebookLink(); }
@@ -7046,6 +7053,39 @@ function showDocAdd() {
 //  WhatsApp Community: the invite link is kept in Firebase so only approved members ever see it
 // ============================================================
 const WHATSAPP_LINK = /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]{10,40}$/;
+// A member's public report alert: one tap opens WhatsApp with the message written; they pick the team group and send.
+function showAlertTeam(raw) {
+  let msg = '';
+  try { msg = decodeURIComponent(raw || '').slice(0, 600); } catch (e) {}
+  if (!msg) msg = '\u{1F6A8} A public report has been received \u{1F6A8}\nCoordinators: please check Public Reports in the app.';
+  const root = $('#alert-team-body'); root.textContent = '';
+  const green = 'display:block;width:100%;text-align:center;background:#25D366;color:#fff;font-weight:800;border:0';
+  const box = h('div', { class: 'card', style: 'white-space:pre-line;padding:14px 16px;margin:0 0 16px;background:#fff;color:#1c1530;border-radius:16px;font-size:1rem;line-height:1.45' }, msg);
+  const note = h('p', { class: 'form-msg', role: 'status', style: 'min-height:0' });
+  const chooser = 'https://wa.me/?text=' + encodeURIComponent(msg);
+  if (waLink) {
+    // The app knows the team's WhatsApp link. WhatsApp won't let an app put text into a group chat,
+    // so the message is copied first: the team chat opens, then the member pastes and sends.
+    root.appendChild(h('p', { class: 'intro' }, 'Let the team know. Tap the green button: the message is copied and the team WhatsApp opens. Tap in the message box, choose Paste, then press send.'));
+    root.appendChild(box);
+    root.appendChild(h('button', { class: 'btn wide', type: 'button', style: green, onclick: async () => {
+      let copied = false;
+      try { await navigator.clipboard.writeText(msg); copied = true; } catch (e) {}
+      if (!copied) { note.textContent = 'Couldn\u2019t copy automatically \u2013 use the button below instead.'; return; }
+      const started = Date.now();
+      location.href = 'whatsapp://chat?code=' + encodeURIComponent(waLink.split('/').pop());
+      setTimeout(() => { if (document.visibilityState === 'visible' && Date.now() - started < 4000) location.href = waLink; }, 1800);
+    } }, 'Copy message and open team WhatsApp'));
+    root.appendChild(note);
+    root.appendChild(h('a', { class: 'btn wide ghost', href: chooser, style: 'display:block;text-align:center;margin-top:10px' }, 'Or choose the chat myself (message filled in)'));
+  } else {
+    root.appendChild(h('p', { class: 'intro' }, 'Let the team know. Tap the green button, choose the Lost Dogs Ayrshire team group in WhatsApp, then press send.'));
+    root.appendChild(box);
+    root.appendChild(h('a', { class: 'btn wide', href: chooser, style: green }, 'Alert the team on WhatsApp'));
+  }
+  root.appendChild(h('p', { class: 'hint', style: 'margin-top:14px' }, 'If someone has already posted it in the group, there\u2019s no need to send it again. Coordinators handle the report itself in the app.'));
+}
+
 function showWhatsApp() {
   const fb = state.fb, ref = fb.doc(fb.db, 'settings', 'whatsapp'), root = $('#whatsapp-body');
   root.textContent = '';
@@ -9371,6 +9411,21 @@ async function loadPushKit() {
     // While the app is open the phone does not show notifications itself, so show updates as a banner.
     // (New dogs, availability and join requests already have their own banners.)
     m.onMessage(pushKit.messaging, payload => {
+      // Public reports matter most: even with the app open, also put a proper phone notification on screen
+      // (sound, lock screen, notification list), on top of the banner inside the app.
+      if (payload && payload.data && payload.data.type === 'reportalert') {
+        const n = payload.notification || {}, link = String((payload.fcmOptions && payload.fcmOptions.link) || payload.data.link || '');
+        showAlert(n.title || 'Public report received', n.body || '', link.includes('#') ? link.split('#')[1] : null);
+        try { pushKit.registration.showNotification(n.title || '\u{1F6A8} A public report has been received \u{1F6A8}', { body: n.body || '', icon: 'icon-192.png', badge: 'icon-192.png',
+          tag: 'lda-report-' + Date.now(), vibrate: [200, 100, 200, 100, 300], requireInteraction: true, data: { link } }); } catch (e) {}
+        return;
+      }
+      if (payload && payload.data && payload.data.type === 'report') {
+        const n = payload.notification || {}, link = String((payload.fcmOptions && payload.fcmOptions.link) || payload.data.link || '');
+        try { pushKit.registration.showNotification(n.title || '\u{1F6A8} New Public Report \u{1F6A8}', { body: n.body || '', icon: 'icon-192.png', badge: 'icon-192.png',
+          tag: 'lda-report-' + Date.now(), vibrate: [200, 100, 200, 100, 300], requireInteraction: true, data: { link } }); } catch (e) {}
+        return;
+      }
       if (!payload || !payload.data || payload.data.type !== 'update') return;
       const n = payload.notification || {}, link = String((payload.fcmOptions && payload.fcmOptions.link) || payload.data.link || '');
       showAlert(n.title || 'Update', n.body || '', link.includes('#') ? link.split('#')[1] : null);
